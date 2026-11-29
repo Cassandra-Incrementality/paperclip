@@ -4730,6 +4730,8 @@ export function accessRoutes(
         details: {
           principalId: result.member.principalId,
           reassignedIssueCount: result.reassignedIssueCount,
+          repointedResponsibleUserIssueCount: result.repointedResponsibleUserIssueCount,
+          repointedResponsibleUserRoutineCount: result.repointedResponsibleUserRoutineCount,
           reassignment: req.body.reassignment ?? null,
         },
       });
@@ -4741,6 +4743,8 @@ export function accessRoutes(
       res.json({
         member,
         reassignedIssueCount: result.reassignedIssueCount,
+        repointedResponsibleUserIssueCount: result.repointedResponsibleUserIssueCount,
+        repointedResponsibleUserRoutineCount: result.repointedResponsibleUserRoutineCount,
       });
     }
   );

@@ -5,11 +5,18 @@ import {
   instanceUserRoles,
   issues,
   principalPermissionGrants,
+  routineRevisions,
+  routines,
 } from "@paperclipai/db";
 import type { PermissionKey, PrincipalType } from "@paperclipai/shared";
 import { conflict } from "../errors.js";
 import { assertAssignableAgent } from "./agent-assignability.js";
-import { authorizationService, type AuthorizationActor, type AuthorizationResource } from "./authorization.js";
+import {
+  authorizationService,
+  resolveCompanyDefaultResponsibleUserId,
+  type AuthorizationActor,
+  type AuthorizationResource,
+} from "./authorization.js";
 import { ensureHumanRoleDefaultGrants } from "./principal-access-compatibility.js";
 
 type MembershipRow = typeof companyMemberships.$inferSelect;
@@ -22,6 +29,7 @@ type MemberArchiveInput = {
   reassignment?: {
     assigneeAgentId?: string | null;
     assigneeUserId?: string | null;
+    responsibleUserId?: string | null;
   } | null;
 };
 
@@ -287,31 +295,52 @@ export function accessService(db: Db) {
     }
   }
 
+  async function assertActiveCompanyMember(
+    companyId: string,
+    userId: string,
+    tx: Pick<Db, "select">,
+    conflictMessage: string,
+  ) {
+    const membership = await tx
+      .select({ id: companyMemberships.id })
+      .from(companyMemberships)
+      .where(
+        and(
+          eq(companyMemberships.companyId, companyId),
+          eq(companyMemberships.principalType, "user"),
+          eq(companyMemberships.principalId, userId),
+          eq(companyMemberships.status, "active"),
+        ),
+      )
+      .then((rows) => rows[0] ?? null);
+    if (!membership) throw conflict(conflictMessage);
+  }
+
   async function assertAssignableArchiveTarget(
     companyId: string,
     input: MemberArchiveInput["reassignment"],
     tx: Pick<Db, "select">,
   ) {
+    if (input?.responsibleUserId) {
+      await assertActiveCompanyMember(
+        companyId,
+        input.responsibleUserId,
+        tx,
+        "Replacement responsible user must be an active company member",
+      );
+    }
+
     if (!input?.assigneeAgentId && !input?.assigneeUserId) return;
     if (input.assigneeAgentId && input.assigneeUserId) {
       throw conflict("Choose either an agent or user reassignment target");
     }
     if (input.assigneeUserId) {
-      const membership = await tx
-        .select({ id: companyMemberships.id })
-        .from(companyMemberships)
-        .where(
-          and(
-            eq(companyMemberships.companyId, companyId),
-            eq(companyMemberships.principalType, "user"),
-            eq(companyMemberships.principalId, input.assigneeUserId),
-            eq(companyMemberships.status, "active"),
-          ),
-        )
-        .then((rows) => rows[0] ?? null);
-      if (!membership) {
-        throw conflict("Replacement user must be an active company member");
-      }
+      await assertActiveCompanyMember(
+        companyId,
+        input.assigneeUserId,
+        tx,
+        "Replacement user must be an active company member",
+      );
       return;
     }
 
@@ -340,10 +369,18 @@ export function accessService(db: Db) {
         throw conflict("Only human company members can be archived");
       }
       if (existing.status === "archived") {
-        return { member: existing, reassignedIssueCount: 0 };
+        return {
+          member: existing,
+          reassignedIssueCount: 0,
+          repointedResponsibleUserIssueCount: 0,
+          repointedResponsibleUserRoutineCount: 0,
+        };
       }
       if (input.reassignment?.assigneeUserId === existing.principalId) {
         throw conflict("Replacement user cannot be the archived member");
+      }
+      if (input.reassignment?.responsibleUserId === existing.principalId) {
+        throw conflict("Replacement responsible user cannot be the archived member");
       }
 
       await assertCanRemoveActiveOwner(
@@ -384,6 +421,64 @@ export function accessService(db: Db) {
         .where(and(assignedOpenIssueWhere, ne(issues.status, "in_progress")))
         .returning({ id: issues.id });
 
+      // RESPONSIBLE_USER_UNAVAILABLE (PPC-8559): an archived member can still be
+      // named as the *responsible_user_id* on issues/routines they never worked
+      // on directly. Repoint those too, or every future run on them 403s the
+      // moment its JWT snapshots that now-archived user. Falls back to the
+      // company's default responsible user (board) when the caller doesn't name
+      // an explicit replacement.
+      const responsibleUserTarget =
+        input.reassignment?.responsibleUserId?.trim() ||
+        (await resolveCompanyDefaultResponsibleUserId(tx, companyId));
+
+      let repointedIssueCount = 0;
+      let repointedRoutineCount = 0;
+      if (responsibleUserTarget && responsibleUserTarget !== existing.principalId) {
+        const repointedIssues = await tx
+          .update(issues)
+          .set({ responsibleUserId: responsibleUserTarget, updatedAt: now })
+          .where(
+            and(
+              eq(issues.companyId, companyId),
+              eq(issues.responsibleUserId, existing.principalId),
+              sql`${issues.status} not in ('done', 'cancelled')`,
+            ),
+          )
+          .returning({ id: issues.id });
+        repointedIssueCount = repointedIssues.length;
+
+        const affectedRoutines = await tx
+          .select({ id: routines.id, latestRevisionId: routines.latestRevisionId })
+          .from(routines)
+          .where(and(eq(routines.companyId, companyId), eq(routines.responsibleUserId, existing.principalId)));
+
+        if (affectedRoutines.length > 0) {
+          await tx
+            .update(routines)
+            .set({ responsibleUserId: responsibleUserTarget, updatedAt: now })
+            .where(and(eq(routines.companyId, companyId), eq(routines.responsibleUserId, existing.principalId)));
+
+          // Routine runs can pin to a cached routine_revisions snapshot
+          // (see services/heartbeat.ts) that bakes responsibleUserId in at the
+          // time the revision was last appended. Patch the latest revision's
+          // column *and* its JSONB snapshot so the next firing doesn't inherit
+          // the stale value through that cache.
+          const revisionIds = affectedRoutines
+            .map((routine) => routine.latestRevisionId)
+            .filter((id): id is string => Boolean(id));
+          if (revisionIds.length > 0) {
+            await tx
+              .update(routineRevisions)
+              .set({
+                responsibleUserId: responsibleUserTarget,
+                snapshot: sql`jsonb_set(${routineRevisions.snapshot}, '{routine,responsibleUserId}', ${JSON.stringify(responsibleUserTarget)}::jsonb)`,
+              })
+              .where(inArray(routineRevisions.id, revisionIds));
+          }
+          repointedRoutineCount = affectedRoutines.length;
+        }
+      }
+
       await tx
         .delete(principalPermissionGrants)
         .where(
@@ -407,6 +502,8 @@ export function accessService(db: Db) {
       return {
         member: archived,
         reassignedIssueCount: resetInProgress.length + reassigned.length,
+        repointedResponsibleUserIssueCount: repointedIssueCount,
+        repointedResponsibleUserRoutineCount: repointedRoutineCount,
       };
     });
   }

@@ -130,6 +130,8 @@ export const archiveCompanyMemberSchema = z.object({
     .object({
       assigneeAgentId: z.string().guid().optional().nullable(),
       assigneeUserId: z.string().guid().optional().nullable(),
+      // Not a strict guid: accepts board sentinel principals (e.g. "local-board").
+      responsibleUserId: z.string().trim().min(1).optional().nullable(),
     })
     .optional()
     .nullable(),

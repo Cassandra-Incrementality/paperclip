@@ -9,6 +9,8 @@ import {
   instanceUserRoles,
   issues,
   principalPermissionGrants,
+  routineRevisions,
+  routines,
 } from "@paperclipai/db";
 import {
   getEmbeddedPostgresTestSupport,
@@ -56,6 +58,8 @@ describeEmbeddedPostgres("access service", () => {
   }, 20_000);
 
   afterEach(async () => {
+    await db.delete(routineRevisions);
+    await db.delete(routines);
     await db.delete(issues);
     await db.delete(principalPermissionGrants);
     await db.delete(instanceUserRoles);
@@ -179,6 +183,171 @@ describeEmbeddedPostgres("access service", () => {
       .where(eq(issues.id, doneIssue.id))
       .then((rows) => rows[0]!);
     expect(historicalIssue.assigneeUserId).toBe(member.principalId);
+  });
+
+  it("repoints responsible_user_id on open issues and routines when archiving, and leaves closed issues alone (PPC-8559)", async () => {
+    const { company, owner } = await createCompanyWithOwner(db);
+    const member = await db
+      .insert(companyMemberships)
+      .values({
+        companyId: company.id,
+        principalType: "user",
+        principalId: `member-${randomUUID()}`,
+        status: "active",
+        membershipRole: "operator",
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+
+    const openIssue = await db
+      .insert(issues)
+      .values({
+        companyId: company.id,
+        title: "Open issue the member was never assigned, only responsible for",
+        status: "blocked",
+        responsibleUserId: member.principalId,
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+    const doneIssue = await db
+      .insert(issues)
+      .values({
+        companyId: company.id,
+        title: "Historical issue",
+        status: "done",
+        responsibleUserId: member.principalId,
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+
+    const routine = await db
+      .insert(routines)
+      .values({
+        companyId: company.id,
+        title: "Nightly routine",
+        responsibleUserId: member.principalId,
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+    const revision = await db
+      .insert(routineRevisions)
+      .values({
+        companyId: company.id,
+        routineId: routine.id,
+        revisionNumber: 1,
+        title: routine.title,
+        responsibleUserId: member.principalId,
+        snapshot: {
+          version: 1,
+          routine: {
+            id: routine.id,
+            companyId: company.id,
+            projectId: null,
+            goalId: null,
+            parentIssueId: null,
+            title: routine.title,
+            description: null,
+            assigneeAgentId: null,
+            priority: "medium",
+            status: "active",
+            concurrencyPolicy: "coalesce_if_active",
+            catchUpPolicy: "skip_missed",
+            activityGatePolicy: "always",
+            activityGateScope: "company",
+            variables: [],
+            env: null,
+            responsibleUserId: member.principalId,
+          },
+          triggers: [],
+        },
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+    await db
+      .update(routines)
+      .set({ latestRevisionId: revision.id })
+      .where(eq(routines.id, routine.id));
+
+    const access = accessService(db);
+    const result = await access.archiveMember(company.id, member.id, {
+      reassignment: { responsibleUserId: owner.principalId },
+    });
+
+    expect(result?.repointedResponsibleUserIssueCount).toBe(1);
+    expect(result?.repointedResponsibleUserRoutineCount).toBe(1);
+
+    const reassignedIssue = await db
+      .select()
+      .from(issues)
+      .where(eq(issues.id, openIssue.id))
+      .then((rows) => rows[0]!);
+    expect(reassignedIssue.responsibleUserId).toBe(owner.principalId);
+
+    const historicalIssue = await db
+      .select()
+      .from(issues)
+      .where(eq(issues.id, doneIssue.id))
+      .then((rows) => rows[0]!);
+    expect(historicalIssue.responsibleUserId).toBe(member.principalId);
+
+    const updatedRoutine = await db
+      .select()
+      .from(routines)
+      .where(eq(routines.id, routine.id))
+      .then((rows) => rows[0]!);
+    expect(updatedRoutine.responsibleUserId).toBe(owner.principalId);
+
+    const updatedRevision = await db
+      .select()
+      .from(routineRevisions)
+      .where(eq(routineRevisions.id, revision.id))
+      .then((rows) => rows[0]!);
+    expect(updatedRevision.responsibleUserId).toBe(owner.principalId);
+    expect((updatedRevision.snapshot as { routine: { responsibleUserId: string } }).routine.responsibleUserId).toBe(
+      owner.principalId,
+    );
+  });
+
+  it("falls back to the company's default responsible user when archiving without an explicit responsibleUserId target (PPC-8559)", async () => {
+    const { company, owner } = await createCompanyWithOwner(db);
+    await db
+      .update(companies)
+      .set({ defaultResponsibleUserId: owner.principalId })
+      .where(eq(companies.id, company.id));
+
+    const member = await db
+      .insert(companyMemberships)
+      .values({
+        companyId: company.id,
+        principalType: "user",
+        principalId: `member-${randomUUID()}`,
+        status: "active",
+        membershipRole: "operator",
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+
+    const openIssue = await db
+      .insert(issues)
+      .values({
+        companyId: company.id,
+        title: "Open issue, no explicit reassignment target given",
+        status: "todo",
+        responsibleUserId: member.principalId,
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+
+    const access = accessService(db);
+    const result = await access.archiveMember(company.id, member.id, {});
+
+    expect(result?.repointedResponsibleUserIssueCount).toBe(1);
+    const reassignedIssue = await db
+      .select()
+      .from(issues)
+      .where(eq(issues.id, openIssue.id))
+      .then((rows) => rows[0]!);
+    expect(reassignedIssue.responsibleUserId).toBe(owner.principalId);
   });
 
   it("rejects instance-level company access removal for self and protected users", async () => {

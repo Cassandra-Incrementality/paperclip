@@ -615,6 +615,73 @@ describeEmbeddedPostgres("authorization service", () => {
     }
   });
 
+  it("falls back to the company's active owner instead of 403ing when the responsible user is unavailable (PPC-8559)", async () => {
+    const company = await createCompany(db, "ResponsibleUserFallback");
+    const ownerId = await createUser(db);
+    await db.insert(companyMemberships).values({
+      companyId: company.id,
+      principalType: "user",
+      principalId: ownerId,
+      status: "active",
+      membershipRole: "owner",
+    });
+    const actorAgent = await createAgent(db, company.id);
+    const issue = await createIssue(db, company.id, { assigneeAgentId: actorAgent.id });
+    // No membership row at all for this id: same shape as an issue whose
+    // responsible_user_id still points at a member who was later archived.
+    const unavailableUserId = await createUser(db);
+    const actor = {
+      type: "agent" as const,
+      agentId: actorAgent.id,
+      companyId: company.id,
+      onBehalfOfUserId: unavailableUserId,
+      source: "agent_jwt" as const,
+    };
+    const resource = {
+      type: "issue" as const,
+      companyId: company.id,
+      issueId: issue.id,
+      assigneeAgentId: actorAgent.id,
+      status: issue.status,
+    };
+    const authorization = authorizationService(db);
+
+    for (const action of ["issue:comment", "issue:mutate"] as const) {
+      await expect(authorization.decide({ actor, action, resource })).resolves.toMatchObject({
+        allowed: true,
+      });
+    }
+  });
+
+  it("still denies when the responsible user is unavailable and no company default/owner can stand in (PPC-8559)", async () => {
+    const company = await createCompany(db, "ResponsibleUserFallbackNone");
+    const actorAgent = await createAgent(db, company.id);
+    const issue = await createIssue(db, company.id, { assigneeAgentId: actorAgent.id });
+    const unavailableUserId = await createUser(db);
+    const actor = {
+      type: "agent" as const,
+      agentId: actorAgent.id,
+      companyId: company.id,
+      onBehalfOfUserId: unavailableUserId,
+      source: "agent_jwt" as const,
+    };
+    const resource = {
+      type: "issue" as const,
+      companyId: company.id,
+      issueId: issue.id,
+      assigneeAgentId: actorAgent.id,
+      status: issue.status,
+    };
+    const authorization = authorizationService(db);
+
+    await expect(
+      authorization.decide({ actor, action: "issue:mutate", resource }),
+    ).resolves.toMatchObject({
+      allowed: false,
+      code: "RESPONSIBLE_USER_UNAVAILABLE",
+    });
+  });
+
   it("structurally keeps default-open comments inside issue visibility", async () => {
     const company = await createCompany(db, "CommentReadSubset");
     const project = await createProject(db, company.id, "Visible");

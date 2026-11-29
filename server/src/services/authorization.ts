@@ -3,6 +3,7 @@ import type { Db } from "@paperclipai/db";
 import {
   agents,
   authUsers,
+  companies,
   companyMemberships,
   heartbeatRuns,
   instanceUserRoles,
@@ -522,6 +523,42 @@ export function authorizationDeniedDetails(decision: AuthorizationDecision) {
     ...(decision.code ? { code: decision.code } : {}),
     reason: decision.reason,
   };
+}
+
+/**
+ * Resolves the user a company falls back to when an issue/routine's own
+ * responsible_user_id points at a user who no longer has active company
+ * membership (e.g. archived). Mirrors the explicit-default -> active-owner
+ * chain used when minting a run's responsible_user_id JWT claim
+ * (see services/heartbeat.ts resolveCompanyDefaultResponsibleUserId).
+ */
+export async function resolveCompanyDefaultResponsibleUserId(
+  db: Pick<Db, "select">,
+  companyId: string,
+): Promise<string | null> {
+  const company = await db
+    .select({ defaultResponsibleUserId: companies.defaultResponsibleUserId })
+    .from(companies)
+    .where(eq(companies.id, companyId))
+    .then((rows) => rows[0] ?? null);
+  const explicitDefault = company?.defaultResponsibleUserId?.trim();
+  if (explicitDefault) return explicitDefault;
+
+  const owner = await db
+    .select({ userId: companyMemberships.principalId })
+    .from(companyMemberships)
+    .where(
+      and(
+        eq(companyMemberships.companyId, companyId),
+        eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.status, "active"),
+        eq(companyMemberships.membershipRole, "owner"),
+      ),
+    )
+    .orderBy(companyMemberships.createdAt, companyMemberships.id)
+    .limit(1)
+    .then((rows) => rows[0] ?? null);
+  return owner?.userId ?? null;
 }
 
 export function authorizationService(db: Db) {
@@ -2327,6 +2364,46 @@ export function authorizationService(db: Db) {
     }
 
     if (userDecision.allowed) return agentDecision;
+
+    if (denyCode === "RESPONSIBLE_USER_UNAVAILABLE") {
+      const fallbackUserId = await resolveCompanyDefaultResponsibleUserId(db, companyId);
+      if (fallbackUserId && fallbackUserId !== responsibleUserId) {
+        const fallbackSnapshot = await getResponsibleUserSnapshot({
+          actor: input.actor,
+          companyId,
+          userId: fallbackUserId,
+        });
+        if (fallbackSnapshot.userExists && fallbackSnapshot.activeMembership) {
+          const fallbackDecision = await decideBase({
+            ...input,
+            actor: {
+              type: "board",
+              userId: fallbackUserId,
+              companyIds: [companyId],
+              memberships: [fallbackSnapshot.activeMembership],
+              isInstanceAdmin: false,
+              ignoreInstanceAdmin: true,
+              source: "session",
+            },
+          });
+          if (
+            fallbackDecision.allowed ||
+            (fallbackDecision.reason === "deny_unsupported_action" &&
+              activeResponsibleUserCanAuthorizeIssueAction(input.action, fallbackSnapshot.activeMembership))
+          ) {
+            logger.warn({
+              action: input.action,
+              resourceType: input.resource.type,
+              companyId,
+              actorAgentId: input.actor.agentId ?? null,
+              responsibleUserId,
+              fallbackUserId,
+            }, "responsible user unavailable; authorized via company default responsible user");
+            return agentDecision;
+          }
+        }
+      }
+    }
 
     const denied = deny({
       action: input.action,
