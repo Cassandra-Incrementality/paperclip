@@ -1529,6 +1529,7 @@ export {
   parseIssueReferenceHref,
   type IssueReferenceMatch,
 } from "./issue-references.js";
+export { truncateTextSnippet } from "./text-snippet.js";
 
 export {
   anchorSnapshotToSelector,
