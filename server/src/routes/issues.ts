@@ -104,6 +104,7 @@ import {
   issueWriteDenialResponse,
   type IssueWriteDenialCode,
   type IssueWriteDenialContext,
+  truncateTextSnippet,
 } from "@paperclipai/shared";
 import { trackAgentTaskCompleted } from "@paperclipai/shared/telemetry";
 import { getTelemetryClient } from "../telemetry.js";
@@ -7439,7 +7440,7 @@ export function issueRoutes(
           documentKey: keyParsed.data,
           threadId: comment.threadId,
           commentId: comment.id,
-          bodySnippet: comment.body.slice(0, 120),
+          bodySnippet: truncateTextSnippet(comment.body, 120),
           ...summarizeIssueReferenceActivityDetails({
             addedReferencedIssues: referenceDiff.addedReferencedIssues.map(summarizeIssueRelationForActivity),
             removedReferencedIssues: referenceDiff.removedReferencedIssues.map(summarizeIssueRelationForActivity),
@@ -10546,7 +10547,7 @@ export function issueRoutes(
         entityId: issue.id,
         details: {
           commentId: comment.id,
-          bodySnippet: comment.body.slice(0, 120),
+          bodySnippet: truncateTextSnippet(comment.body, 120),
           identifier: issue.identifier,
           issueTitle: issue.title,
           authorizationReason: issueMutationAuthorizationReason,
@@ -12059,7 +12060,7 @@ export function issueRoutes(
         entityId: issue.id,
         details: {
           commentId: removed.id,
-          bodySnippet: removed.body.slice(0, 120),
+          bodySnippet: truncateTextSnippet(removed.body, 120),
           identifier: issue.identifier,
           issueTitle: issue.title,
           source: "queue_cancel",
@@ -12631,7 +12632,7 @@ export function issueRoutes(
       entityId: currentIssue.id,
       details: {
         commentId: comment.id,
-        bodySnippet: comment.body.slice(0, 120),
+        bodySnippet: truncateTextSnippet(comment.body, 120),
         identifier: currentIssue.identifier,
         issueTitle: currentIssue.title,
         authorizationReason: commentAuthorizationReason,
