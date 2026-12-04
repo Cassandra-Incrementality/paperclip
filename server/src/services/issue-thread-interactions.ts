@@ -22,6 +22,8 @@ import type {
   CancelIssueThreadInteraction,
   CreateIssueThreadInteraction,
   InteractionResolverGovernance,
+  IssueCommentMetadata,
+  IssueCommentPresentation,
   IssueReviewPolicy,
   IssueThreadInteraction,
   IssueThreadInteractionCanonicalResolverPolicy,
@@ -720,6 +722,58 @@ function buildSupersededByNewerInteractionResult(replacementInteractionId: strin
     supersededByInteractionId: replacementInteractionId,
     summaryMarkdown: null,
   } as const;
+}
+
+// PPC-8795: posting a second request_confirmation/ask_user_questions card of
+// the same kind, from the same agent, on the same issue, silently expires the
+// still-pending sibling (see the canSupersedeSiblingCards transaction above).
+// That is intentional (PAP-437, stops stale sibling accumulation) but the
+// create() response never told the caller it happened, and nothing wrote it
+// to the thread either — so the only trace was a 409 if someone later tried
+// to resolve the dead card. This system comment plus the supersededInteractionIds
+// field on the create() response (see below) make the swap visible at the
+// moment it happens, in both the API response and the human-readable thread.
+function buildSupersededSiblingsPresentation(count: number): IssueCommentPresentation {
+  const title = count === 1
+    ? "1 pending card auto-expired by this new card"
+    : `${count} pending cards auto-expired by this new card`;
+  return {
+    kind: "system_notice",
+    tone: "warning",
+    title,
+    density: "compact",
+    detailsDefaultOpen: false,
+  };
+}
+
+function buildSupersededSiblingsMetadata(args: {
+  kind: IssueThreadInteractionKind;
+  supersededIds: string[];
+  sourceRunId: string | null;
+}): IssueCommentMetadata {
+  return {
+    version: 1,
+    sourceRunId: args.sourceRunId,
+    sections: [
+      {
+        title: "Auto-expired sibling card(s)",
+        rows: [
+          {
+            type: "text",
+            label: "Reason",
+            text: `This agent already had ${args.supersededIds.length} pending \`${args.kind}\` `
+              + `card(s) on this issue; creating a new one of the same kind expired the old one(s) `
+              + `automatically (same agent + issue + kind — unrelated to \`supersedeOnUserComment\`).`,
+          },
+          ...args.supersededIds.map((id) => ({
+            type: "text" as const,
+            label: "Expired interaction id",
+            text: id,
+          })),
+        ],
+      },
+    ],
+  };
 }
 
 function buildAdministrativeOutcomeResult(
@@ -2483,10 +2537,31 @@ export function issueThreadInteractionService(db: Db, opts: IssueThreadInteracti
       }
 
       await touchIssue(db, issue.id);
+      const supersededInteractionIds = superseded.map((row) => row.id);
       if (superseded.length > 0) {
         await emitResolvedInteractionsTelemetry(db, superseded.map(hydrateInteraction));
+        await issueService(db).addComment(
+          issue.id,
+          `⚠️ Creating this \`${created.kind}\` card auto-expired ${superseded.length} `
+            + `pending sibling card${superseded.length === 1 ? "" : "s"} of the same kind from this agent `
+            + `on this issue: ${supersededInteractionIds.map((id) => id.slice(0, 8)).join(", ")}.`,
+          { runId: created.sourceRunId ?? null },
+          {
+            authorType: "system",
+            presentation: buildSupersededSiblingsPresentation(superseded.length),
+            metadata: buildSupersededSiblingsMetadata({
+              kind: created.kind as IssueThreadInteractionKind,
+              supersededIds: supersededInteractionIds,
+              sourceRunId: created.sourceRunId ?? null,
+            }),
+          },
+          db,
+        );
       }
-      const interaction = hydrateInteraction(created);
+      const interaction = {
+        ...hydrateInteraction(created),
+        supersededInteractionIds,
+      };
       emitInteractionCreatedTelemetry({
         interactionKind: interaction.kind,
         usedDeprecatedResolverPolicyAlias,

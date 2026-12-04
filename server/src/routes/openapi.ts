@@ -4746,7 +4746,8 @@ registry.registerPath({
   tags: ["issues"],
   summary: "Create an issue thread interaction",
   description:
-    "Resolver policy defaults to canonical `anyone` for every interaction kind. `not_creator` and `human_only` are opt-in restrictions; deprecated `board_or_agents` and `board_only` inputs are accepted as compatibility aliases.",
+    "Resolver policy defaults to canonical `anyone` for every interaction kind. `not_creator` and `human_only` are opt-in restrictions; deprecated `board_or_agents` and `board_only` inputs are accepted as compatibility aliases.\n\n"
+    + "Same-kind supersession: if the same agent still has a pending `request_confirmation` or `ask_user_questions` card on this issue, creating a new one of the SAME kind immediately expires the older one (PAP-437, PPC-8795) — this stops stale sibling cards from accumulating, but it means an agent cannot hold two live cards of the same kind on one issue at once. It is unconditional and scoped to (same agent, same issue, same kind); `payload.supersedeOnUserComment` is unrelated and only governs expiry on a later USER comment. The response's `supersededInteractionIds` array lists any sibling(s) this call expired, and a `system_notice` comment is posted on the issue thread for the same reason. If you need two independent asks live at once, use two different interaction kinds (e.g. one `request_confirmation` plus one `ask_user_questions`), or resolve/withdraw the first before posting the second — do not fold unrelated asks into one card to work around this.",
   request: {
     params: z.object({ id: z.string() }),
     body: jsonBody(createIssueThreadInteractionSchema),

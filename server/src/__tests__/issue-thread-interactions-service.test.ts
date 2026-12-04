@@ -1286,6 +1286,20 @@ describeEmbeddedPostgres("issueThreadInteractionService", () => {
     expect(interactions.find((interaction) => interaction.id === replacement.id)?.status).toBe("pending");
     expect(interactions.find((interaction) => interaction.id === otherAgent.id)?.status).toBe("pending");
     expect(interactions.find((interaction) => interaction.id === otherKind.id)?.status).toBe("pending");
+
+    // PPC-8795: the create response must surface the supersession explicitly
+    // (it used to be silent — the only trace was a 409 if someone later tried
+    // to resolve the already-dead `older` card), and a system comment must
+    // land on the thread for the same reason.
+    expect((replacement as { supersededInteractionIds?: string[] }).supersededInteractionIds).toEqual([older.id]);
+    expect((otherAgent as { supersededInteractionIds?: string[] }).supersededInteractionIds).toEqual([]);
+
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
+    const noticeComment = comments.find(
+      (comment) => comment.authorType === "system" && comment.body.includes(older.id.slice(0, 8)),
+    );
+    expect(noticeComment).toBeDefined();
+    expect(noticeComment?.presentation).toMatchObject({ kind: "system_notice", tone: "warning" });
   });
 
   it("supersedes an agent's own older pending ask_user_questions without crossing agent, kind, or issue", async () => {
@@ -1377,6 +1391,9 @@ describeEmbeddedPostgres("issueThreadInteractionService", () => {
     const otherIssueInteractions = await interactionsSvc.listForIssue(otherIssueId);
     expect(otherIssueInteractions.find((interaction) => interaction.id === otherIssueQuestion.id)?.status)
       .toBe("pending");
+
+    // PPC-8795: ask_user_questions supersession must be visible too.
+    expect((replacement as { supersededInteractionIds?: string[] }).supersededInteractionIds).toEqual([older.id]);
   });
 
   it("leaves exactly one pending ask_user_questions on the onboarding first task after probe cards and the real question arrive", async () => {
