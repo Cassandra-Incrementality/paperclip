@@ -16,8 +16,13 @@ export const SUCCESSFUL_RUN_MISSING_STATE_REASON = "successful_run_missing_state
 export const DEFAULT_MAX_SUCCESSFUL_RUN_HANDOFF_ATTEMPTS = 1;
 export const SUCCESSFUL_RUN_HANDOFF_REQUIRED_NOTICE_BODY =
   "Paperclip needs a disposition before this issue can continue.";
+// PPC-8859: measured 2026-12-06, 28 of these fired in 14 days and 23 of them
+// closed `done` afterward with zero board comments anywhere in the window --
+// the board never acts on this notice, the source assignee does, because
+// ownership and the issue's own heartbeat are left untouched. The body must
+// say that, not demand a decision nobody is going to make.
 export const SUCCESSFUL_RUN_HANDOFF_EXHAUSTED_NOTICE_BODY =
-  "Paperclip could not resolve this issue's missing disposition automatically. The source assignment is unchanged and a board decision is required.";
+  "Paperclip could not resolve this issue's missing disposition automatically, but recovery ownership was assigned -- the source assignment is otherwise unchanged. The named recovery owner should restore a live execution path or record a disposition on the source issue; this does not need board input unless that owner cannot act.";
 export const LEGACY_SUCCESSFUL_RUN_HANDOFF_NOTICE_PREFIXES = [
   "## This issue still needs a next step",
   "## Successful run missing issue disposition",
@@ -243,7 +248,7 @@ export function buildSuccessfulRunHandoffExhaustedNotice(input: {
 }): SuccessfulRunHandoffNotice {
   return {
     body: input.issueLeftInProgress
-      ? "Paperclip could not resolve this issue's missing disposition automatically. The source assignment is unchanged, and no real recovery owner could be identified, so the issue was left as-is rather than blocked on a dead-end descriptor. A board decision is required."
+      ? "Paperclip could not resolve this issue's missing disposition automatically. No distinct recovery owner exists for this cause, so the issue stays with its current assignee instead of being blocked on a dead-end descriptor -- that assignee is expected to supply a disposition (done, cancelled, in_review, blocked, or an explicit continuation) on its own next wake. This needs board input only if the issue is still undisposed after another cycle."
       : SUCCESSFUL_RUN_HANDOFF_EXHAUSTED_NOTICE_BODY,
     presentation: systemNoticePresentation({
       tone: "danger",
@@ -264,9 +269,14 @@ export function buildSuccessfulRunHandoffExhaustedNotice(input: {
               : issueLinkRow("Recovery issue", input.recoveryIssue),
             input.recoveryOwner
               ? agentLinkRow("Recovery owner", input.recoveryOwner)
-              : keyValueRow("Recovery owner", "Board decision required"),
+              : keyValueRow("Recovery owner", "None -- stays with source assignee"),
             agentLinkRow("Source assignee", input.sourceAssignee),
-            keyValueRow("Suggested action", "inspect the evidence, then retry the original owner, explicitly reassign, or record a valid issue disposition"),
+            keyValueRow(
+              "Suggested action",
+              input.recoveryOwner
+                ? "the recovery owner should restore a live execution path or record a disposition on the source issue"
+                : "none -- the source assignee will supply a disposition on its own next wake; escalate only if still undisposed after another cycle",
+            ),
           ],
         },
         {

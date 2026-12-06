@@ -4027,7 +4027,7 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     expect(sourceIssue?.unblockDescriptor).toBeNull();
 
     const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
-    expect(comments[0]?.body).toContain("board decision is required");
+    expect(comments[0]?.body).toContain("stays with its current assignee");
     expect(comments[0]?.authorType).toBe("system");
     expect(comments[0]?.presentation).toMatchObject({
       kind: "system_notice",
@@ -4042,7 +4042,7 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
           title: "Recovery",
           rows: expect.arrayContaining([
             expect.objectContaining({ type: "key_value", label: "Recovery action", value: recoveryAction.id }),
-            expect.objectContaining({ type: "key_value", label: "Recovery owner", value: "Board decision required" }),
+            expect.objectContaining({ type: "key_value", label: "Recovery owner", value: "None -- stays with source assignee" }),
           ]),
         }),
         expect.objectContaining({
@@ -4204,7 +4204,7 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     });
 
     const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
-    expect(comments[0]?.body).toContain("board decision is required");
+    expect(comments[0]?.body).toContain("stays with its current assignee");
   });
 
   it("exempts missing-disposition escalation when the assignee posted a recent comment (PPC-6171)", async () => {
@@ -4354,7 +4354,7 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     expect(sourceIssue?.unblockDescriptor).toBeNull();
 
     const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
-    expect(comments.some((comment) => comment.body?.includes("board decision is required"))).toBe(false);
+    expect(comments.some((comment) => comment.body?.includes("stays with its current assignee"))).toBe(false);
   });
 
   it("exempts missing-disposition escalation entirely for a routine-execution origin issue (PPC-6171)", async () => {
