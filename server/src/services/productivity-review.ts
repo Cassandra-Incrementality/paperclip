@@ -34,6 +34,16 @@ export const DEFAULT_PRODUCTIVITY_REVIEW_CREATION_WINDOW_MS = 24 * 60 * 60 * 100
 export const DEFAULT_PRODUCTIVITY_REVIEW_MAX_CREATIONS_PER_WINDOW = 1;
 export const DEFAULT_PRODUCTIVITY_REVIEW_MAX_CONSECUTIVE_NO_ACTION_REVIEWS = 3;
 
+// Bookkeeping the review itself causes on the source issue — a cross-issue write
+// the reviewer makes while generating/closing the review, and a monitor re-arm the
+// source issue's own assignee performs purely because the review's completion woke
+// it. Neither is work on the source issue, so neither may count as "the source
+// issue acted" when deciding whether the no-action streak should reset (PPC-9428).
+const PRODUCTIVITY_REVIEW_EXHAUST_ACTIVITY_ACTIONS = [
+  "issue.cross_issue_influence_observed",
+  "issue.monitor_scheduled",
+];
+
 const TERMINAL_RUN_STATUSES = ["succeeded", "interrupted", "failed", "cancelled", "timed_out"] as const;
 const ACTIVE_RUN_STATUSES = ["queued", "running", "scheduled_retry"] as const;
 const MAX_CANDIDATE_ISSUES = 250;
@@ -328,6 +338,7 @@ export function productivityReviewService(db: Db, deps?: { enqueueWakeup?: Enque
     const completedReviews = await db
       .select({
         createdAt: issues.createdAt,
+        assigneeAgentId: issues.assigneeAgentId,
       })
       .from(issues)
       .where(
@@ -344,8 +355,11 @@ export function productivityReviewService(db: Db, deps?: { enqueueWakeup?: Enque
 
     const earliestReviewCreatedAt = completedReviews.at(-1)?.createdAt;
     if (!earliestReviewCreatedAt) return 0;
+    const reviewOwnerAgentIds = new Set(
+      completedReviews.map((review) => review.assigneeAgentId).filter((id): id is string => Boolean(id)),
+    );
     const sourceActions = await db
-      .select({ createdAt: activityLog.createdAt })
+      .select({ createdAt: activityLog.createdAt, actorId: activityLog.actorId })
       .from(activityLog)
       .where(
         and(
@@ -353,6 +367,7 @@ export function productivityReviewService(db: Db, deps?: { enqueueWakeup?: Enque
           eq(activityLog.entityType, "issue"),
           eq(activityLog.entityId, sourceIssueId),
           gte(activityLog.createdAt, earliestReviewCreatedAt),
+          notInArray(activityLog.action, PRODUCTIVITY_REVIEW_EXHAUST_ACTIVITY_ACTIONS),
         ),
       );
 
@@ -360,6 +375,7 @@ export function productivityReviewService(db: Db, deps?: { enqueueWakeup?: Enque
     for (const [index, review] of completedReviews.entries()) {
       const nextNewerReviewCreatedAt = completedReviews[index - 1]?.createdAt ?? null;
       const sourceAction = sourceActions.some((activity) => {
+        if (reviewOwnerAgentIds.has(activity.actorId)) return false;
         if (activity.createdAt < review.createdAt) return false;
         return !nextNewerReviewCreatedAt || activity.createdAt < nextNewerReviewCreatedAt;
       });

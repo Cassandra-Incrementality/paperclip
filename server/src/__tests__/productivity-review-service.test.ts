@@ -333,6 +333,132 @@ describeEmbeddedPostgres("productivity review service", () => {
     expect(await listProductivityReviews(seeded.companyId)).toHaveLength(3);
   });
 
+  it("does not let the review's own monitor re-arm or cross-issue write reset the no-action streak", async () => {
+    const now = new Date("2026-04-28T12:00:00.000Z");
+    const seeded = await seedAssignedIssue();
+    await insertRuns({
+      companyId: seeded.companyId,
+      agentId: seeded.coderId,
+      issueId: seeded.issueId,
+      count: DEFAULT_PRODUCTIVITY_REVIEW_NO_COMMENT_STREAK_RUNS,
+      now,
+    });
+    const reviewWindows = [96, 72, 48].map((hoursAgo, index) => {
+      const createdAt = new Date(now.getTime() - hoursAgo * 60 * 60 * 1000);
+      return {
+        id: randomUUID(),
+        companyId: seeded.companyId,
+        title: `No-action productivity review ${index + 1}`,
+        status: "done" as const,
+        priority: "high" as const,
+        originKind: PRODUCTIVITY_REVIEW_ORIGIN_KIND,
+        originId: seeded.issueId,
+        originFingerprint: `productivity-review:${seeded.issueId}`,
+        parentId: seeded.issueId,
+        assigneeAgentId: seeded.managerId,
+        issueNumber: index + 2,
+        identifier: `${seeded.issuePrefix}-${index + 2}`,
+        createdAt,
+        updatedAt: new Date(createdAt.getTime() + 60 * 60 * 1000),
+      };
+    });
+    await db.insert(issues).values(reviewWindows);
+    // Bookkeeping the review itself causes: the source issue's own assignee
+    // re-arming its monitor purely because the review's completion woke it
+    // (PPC-9428 defect 1 evidence), and the reviewer's cross-issue write while
+    // closing the review. Neither is the source issue acting.
+    await db.insert(activityLog).values(
+      reviewWindows.flatMap((review) => [
+        {
+          companyId: seeded.companyId,
+          actorType: "agent" as const,
+          actorId: seeded.coderId,
+          agentId: seeded.coderId,
+          action: "issue.monitor_scheduled",
+          entityType: "issue",
+          entityId: seeded.issueId,
+          createdAt: new Date(review.createdAt.getTime() + 30 * 60 * 1000),
+        },
+        {
+          companyId: seeded.companyId,
+          actorType: "agent" as const,
+          actorId: seeded.managerId,
+          agentId: seeded.managerId,
+          action: "issue.cross_issue_influence_observed",
+          entityType: "issue",
+          entityId: seeded.issueId,
+          createdAt: new Date(review.createdAt.getTime() + 45 * 60 * 1000),
+        },
+      ]),
+    );
+
+    const result = await productivityReviewService(db).reconcileProductivityReviews({
+      now,
+      companyId: seeded.companyId,
+    });
+
+    expect(result.created).toBe(0);
+    expect(result.noActionSuppressed).toBe(1);
+    expect(await listProductivityReviews(seeded.companyId)).toHaveLength(3);
+  });
+
+  it("does not let the review owner's own comment on the source issue reset the no-action streak", async () => {
+    const now = new Date("2026-04-28T12:00:00.000Z");
+    const seeded = await seedAssignedIssue();
+    await insertRuns({
+      companyId: seeded.companyId,
+      agentId: seeded.coderId,
+      issueId: seeded.issueId,
+      count: DEFAULT_PRODUCTIVITY_REVIEW_NO_COMMENT_STREAK_RUNS,
+      now,
+    });
+    const reviewWindows = [96, 72, 48].map((hoursAgo, index) => {
+      const createdAt = new Date(now.getTime() - hoursAgo * 60 * 60 * 1000);
+      return {
+        id: randomUUID(),
+        companyId: seeded.companyId,
+        title: `No-action productivity review ${index + 1}`,
+        status: "done" as const,
+        priority: "high" as const,
+        originKind: PRODUCTIVITY_REVIEW_ORIGIN_KIND,
+        originId: seeded.issueId,
+        originFingerprint: `productivity-review:${seeded.issueId}`,
+        parentId: seeded.issueId,
+        assigneeAgentId: seeded.managerId,
+        issueNumber: index + 2,
+        identifier: `${seeded.issuePrefix}-${index + 2}`,
+        createdAt,
+        updatedAt: new Date(createdAt.getTime() + 60 * 60 * 1000),
+      };
+    });
+    await db.insert(issues).values(reviewWindows);
+    // The reviewer (the review's own assignee) commenting on the source issue
+    // while generating/closing a review is still the review's own exhaust, not
+    // the source issue acting, even on an action type that is not in the fixed
+    // exclusion list.
+    await db.insert(activityLog).values(
+      reviewWindows.map((review) => ({
+        companyId: seeded.companyId,
+        actorType: "agent" as const,
+        actorId: seeded.managerId,
+        agentId: seeded.managerId,
+        action: "issue.comment_added",
+        entityType: "issue",
+        entityId: seeded.issueId,
+        createdAt: new Date(review.createdAt.getTime() + 30 * 60 * 1000),
+      })),
+    );
+
+    const result = await productivityReviewService(db).reconcileProductivityReviews({
+      now,
+      companyId: seeded.companyId,
+    });
+
+    expect(result.created).toBe(0);
+    expect(result.noActionSuppressed).toBe(1);
+    expect(await listProductivityReviews(seeded.companyId)).toHaveLength(3);
+  });
+
   it("resets no-action suppression for source action after a zero-duration review", async () => {
     const now = new Date("2026-04-28T12:00:00.000Z");
     const seeded = await seedAssignedIssue();
