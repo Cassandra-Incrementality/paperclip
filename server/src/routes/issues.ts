@@ -136,6 +136,7 @@ import {
   documentService,
   documentAnnotationService,
   logActivity,
+  logActivityAfterCommit,
   publishActivity,
   projectService,
   routineService,
@@ -7425,7 +7426,7 @@ export function issueRoutes(
       const referenceSummaryAfter = await issueReferencesSvc.listIssueReferenceSummary(issue.id);
       const referenceDiff = issueReferencesSvc.diffIssueReferenceSummary(referenceSummaryBefore, referenceSummaryAfter);
 
-      await logActivity(db, {
+      await logActivityAfterCommit(db, {
         companyId: issue.companyId,
         actorType: actor.actorType,
         actorId: actor.actorId,
@@ -10534,7 +10535,7 @@ export function issueRoutes(
         ),
       };
 
-      await logActivity(db, {
+      await logActivityAfterCommit(db, {
         companyId: issue.companyId,
         actorType: actor.actorType,
         actorId: actor.actorId,
@@ -12048,7 +12049,7 @@ export function issueRoutes(
         return;
       }
 
-      await logActivity(db, {
+      await logActivityAfterCommit(db, {
         companyId: issue.companyId,
         actorType: actor.actorType,
         actorId: actor.actorId,
@@ -12619,7 +12620,7 @@ export function issueRoutes(
         logger.warn({ err, runId: actor.runId }, "failed to clear detached run warning after issue comment"));
     }
 
-    await logActivity(db, {
+    await logActivityAfterCommit(db, {
       companyId: currentIssue.companyId,
       actorType: actor.actorType,
       actorId: actor.actorId,

@@ -121,6 +121,7 @@ function registerModuleMocks() {
     }),
     documentAnnotationService: () => mockAnnotationService,
     logActivity: mockLogActivity,
+    logActivityAfterCommit: mockLogActivity,
     routineService: () => mockRoutineService,
   }));
 }

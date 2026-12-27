@@ -30,7 +30,7 @@ import { formatAttachmentSize, MAX_ATTACHMENT_BYTES, normalizeContentType } from
 import { badRequest, conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
-import { documentAnnotationService, logActivity } from "../services/index.js";
+import { documentAnnotationService, logActivity, logActivityAfterCommit } from "../services/index.js";
 import type { StorageService } from "../storage/types.js";
 import { assertCompanyAccess, getActorInfo, hasCompanyAccess } from "./authz.js";
 
@@ -871,7 +871,7 @@ export function caseRoutes(db: Db, storage: StorageService) {
         req.body,
         annotationActor,
       );
-      await logActivity(db, {
+      await logActivityAfterCommit(db, {
         companyId: caseRow.companyId,
         actorType: actor.actorType,
         actorId: actor.actorId,

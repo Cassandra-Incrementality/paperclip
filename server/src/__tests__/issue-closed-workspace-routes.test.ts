@@ -57,6 +57,7 @@ function registerServiceMocks() {
 
   vi.doMock("../services/activity-log.js", () => ({
     logActivity: mockLogActivity,
+    logActivityAfterCommit: mockLogActivity,
   }));
 
   vi.doMock("../services/execution-workspaces.js", () => ({
@@ -134,6 +135,7 @@ function registerServiceMocks() {
     }),
     issueService: () => mockIssueService,
     logActivity: mockLogActivity,
+    logActivityAfterCommit: mockLogActivity,
     projectService: () => mockProjectService,
     routineService: () => ({
       syncRunStatusForIssue: vi.fn(async () => undefined),

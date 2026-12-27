@@ -184,6 +184,7 @@ function registerRouteMocks() {
 
   vi.doMock("../services/activity-log.js", () => ({
     logActivity: mockLogActivity,
+    logActivityAfterCommit: mockLogActivity,
   }));
 
   vi.doMock("../services/cross-issue-influence-limit.js", () => ({
@@ -245,6 +246,7 @@ function registerRouteMocks() {
     issueThreadInteractionService: () => mockIssueThreadInteractionService,
     taskWatchdogService: () => mockTaskWatchdogService,
     logActivity: mockLogActivity,
+    logActivityAfterCommit: mockLogActivity,
     projectService: () => mockProjectService,
     routineService: () => ({
       syncRunStatusForIssue: vi.fn(async () => undefined),

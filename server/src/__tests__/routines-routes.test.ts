@@ -155,12 +155,14 @@ function registerModuleMocks() {
 
   vi.doMock("../services/activity-log.js", () => ({
     logActivity: mockLogActivity,
+    logActivityAfterCommit: mockLogActivity,
   }));
 
   vi.doMock("../services/index.js", () => ({
     accessService: () => mockAccessService,
     documentAnnotationService: () => mockAnnotationService,
     logActivity: mockLogActivity,
+    logActivityAfterCommit: mockLogActivity,
     routineService: () => mockRoutineService,
   }));
 }

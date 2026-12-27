@@ -14,7 +14,7 @@ import {
 } from "@paperclipai/shared";
 import { trackRoutineCreated } from "@paperclipai/shared/telemetry";
 import { validate, validateIssueMutationBody } from "../middleware/validate.js";
-import { accessService, documentAnnotationService, logActivity, routineService } from "../services/index.js";
+import { accessService, documentAnnotationService, logActivity, logActivityAfterCommit, routineService } from "../services/index.js";
 import { assertCompanyAccess, getAccessibleResource, getActorInfo, hasCompanyAccess } from "./authz.js";
 import { forbidden, unauthorized } from "../errors.js";
 import { getTelemetryClient } from "../telemetry.js";
@@ -298,7 +298,7 @@ export function routineRoutes(
         req.body,
         annotationActor,
       );
-      await logActivity(db, {
+      await logActivityAfterCommit(db, {
         companyId: routine.companyId,
         actorType: actor.actorType,
         actorId: actor.actorId,

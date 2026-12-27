@@ -227,3 +227,25 @@ export async function logActivity(
   }
   return activity;
 }
+
+/**
+ * Use after the entity being logged (e.g. a comment) has already committed in its
+ * own write. A failure here must not surface as a 500 on a request whose primary
+ * write already succeeded — that turns a logging bug into a false signal to retry,
+ * which duplicates the already-committed entity (PPC-9676).
+ */
+export async function logActivityAfterCommit(
+  db: Db,
+  input: LogActivityInput,
+  postCommitPublications?: ActivityPublication[],
+) {
+  try {
+    return await logActivity(db, input, postCommitPublications);
+  } catch (err) {
+    logger.error(
+      { err, action: input.action, entityType: input.entityType, entityId: input.entityId },
+      "logActivity failed after its primary write already committed; continuing without failing the request",
+    );
+    return null;
+  }
+}

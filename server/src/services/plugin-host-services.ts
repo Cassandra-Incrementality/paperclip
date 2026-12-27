@@ -65,7 +65,7 @@ import {
   writePluginLocalFolderTextAtomic,
 } from "./plugin-local-folders.js";
 import { createPluginSecretsHandler } from "./plugin-secrets-handler.js";
-import { logActivity } from "./activity-log.js";
+import { logActivity, logActivityAfterCommit } from "./activity-log.js";
 import type { PluginEventBus } from "./plugin-event-bus.js";
 import type { PluginWorkerManager } from "./plugin-worker-manager.js";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -1058,7 +1058,7 @@ export function buildHostServices(
     details?: Record<string, unknown> | null;
     actor?: { actorAgentId?: string | null; actorUserId?: string | null; actorRunId?: string | null };
   }) => {
-    await logActivity(db, {
+    await logActivityAfterCommit(db, {
       companyId: input.companyId,
       actorType: "plugin",
       actorId: pluginId,

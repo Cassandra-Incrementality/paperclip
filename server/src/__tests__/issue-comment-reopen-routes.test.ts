@@ -107,6 +107,7 @@ vi.mock("../services/access.js", () => ({
 
 vi.mock("../services/activity-log.js", () => ({
   logActivity: mockLogActivity,
+  logActivityAfterCommit: mockLogActivity,
 }));
 
 vi.mock("../services/agents.js", () => ({
@@ -168,6 +169,7 @@ vi.mock("../services/index.js", () => ({
   issueThreadInteractionService: () => mockIssueThreadInteractionService,
   issueTreeControlService: () => mockIssueTreeControlService,
   logActivity: mockLogActivity,
+  logActivityAfterCommit: mockLogActivity,
   projectService: () => ({}),
   routineService: () => mockRoutineService,
   workProductService: () => ({}),

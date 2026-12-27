@@ -179,6 +179,7 @@ export {
 export { workProductService } from "./work-products.js";
 export {
   logActivity,
+  logActivityAfterCommit,
   persistActivity,
   publishActivity,
   type ActivityPublication,
