@@ -81,6 +81,17 @@ export const DECISION_QUEUE_SEEDS: readonly SeedDefinition[] = [
       description: "Pending ask_user_questions interactions.",
     }],
   },
+  {
+    key: "approvals",
+    title: "Approvals",
+    description: "Ad-hoc confirmations waiting for a board response.",
+    rules: [{
+      key: "ad-hoc-confirmation",
+      signal: "ad_hoc_confirmation",
+      description:
+        "Pending request_confirmation interactions not bound to the issue's plan document, and pending request_checkbox_confirmation interactions.",
+    }],
+  },
 ] as const;
 
 const SYSTEM_ACTOR: DecisionMutationActor = {
@@ -703,6 +714,16 @@ export function decisionQueueService(db: Db) {
         }
         if (item.sourceKind === "issue_thread_interaction" && item.subject.metadata?.kind === "ask_user_questions") {
           matches.set("questions", [...(matches.get("questions") ?? []), item]);
+        }
+        if (
+          item.sourceKind === "issue_thread_interaction"
+          && item.subject.metadata?.kind === "request_confirmation"
+          && item.subject.metadata?.isPlanTarget !== true
+        ) {
+          matches.set("approvals", [...(matches.get("approvals") ?? []), item]);
+        }
+        if (item.sourceKind === "issue_thread_interaction" && item.subject.metadata?.kind === "request_checkbox_confirmation") {
+          matches.set("approvals", [...(matches.get("approvals") ?? []), item]);
         }
       }
 

@@ -176,7 +176,7 @@ describeEmbeddedPostgres("decision queue routes", () => {
     const seedRules = await request(app(board))
       .get(`/api/companies/${companyId}/decision-queue-seed-rules`)
       .expect(200);
-    expect(seedRules.body.map((seed: { key: string }) => seed.key)).toEqual(["prs", "plans", "questions"]);
+    expect(seedRules.body.map((seed: { key: string }) => seed.key)).toEqual(["prs", "plans", "questions", "approvals"]);
 
     const events = await db.select().from(decisionTriageEvents)
       .where(eq(decisionTriageEvents.queueId, first.body.id));
@@ -341,18 +341,34 @@ describeEmbeddedPostgres("decision queue routes", () => {
         metadata: { kind: "ask_user_questions", issueId },
         issueId,
       }),
+      attentionItem({
+        sourceKind: "issue_thread_interaction",
+        sourceId: randomUUID(),
+        subjectKind: "interaction",
+        metadata: { kind: "request_confirmation", isPlanTarget: false, issueId },
+        issueId,
+      }),
+      attentionItem({
+        sourceKind: "issue_thread_interaction",
+        sourceId: randomUUID(),
+        subjectKind: "interaction",
+        metadata: { kind: "request_checkbox_confirmation", issueId },
+        issueId,
+      }),
     ];
     await decisionQueueService(db).materializeSeededQueues(companyId, candidates);
 
     const queues = await db.select().from(decisionQueues).where(eq(decisionQueues.companyId, companyId));
-    expect(queues.map((queue) => queue.key).sort()).toEqual(["plans", "prs", "questions"]);
+    expect(queues.map((queue) => queue.key).sort()).toEqual(["approvals", "plans", "prs", "questions"]);
     expect(queues.every((queue) => queue.seedRulesEnabled && queue.seedRules.length === 1)).toBe(true);
     const seededItems = await db.select({ queueId: decisionQueueItems.queueId })
       .from(decisionQueueItems)
       .where(eq(decisionQueueItems.companyId, companyId));
-    expect(seededItems).toHaveLength(5);
+    expect(seededItems).toHaveLength(9);
     const prQueue = queues.find((queue) => queue.key === "prs")!;
-    expect(seededItems.filter((item) => item.queueId === prQueue.id)).toHaveLength(3);
+    expect(seededItems.filter((item) => item.queueId === prQueue.id)).toHaveLength(5);
+    const approvalsQueue = queues.find((queue) => queue.key === "approvals")!;
+    expect(seededItems.filter((item) => item.queueId === approvalsQueue.id)).toHaveLength(2);
 
     const firstEvents = await db.select().from(decisionTriageEvents)
       .where(eq(decisionTriageEvents.companyId, companyId));
